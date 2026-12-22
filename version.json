@@ -1,9 +1,9 @@
 {
  "producto": "Arkitektemos",
- "numero": 1797977508,
- "version": "v1797977508",
+ "numero": 1797979928,
+ "version": "v1797979928",
  "archivos": {
-  "equipo.mjs": "5da315214e950d21111e0399fc9c6d86efdeb74e5c045984218d58bbe97b311e",
+  "equipo.mjs": "3ee519ef5dc5ad39736afdc087da31d384bb2685aca26e8fded9a07bf2030ebf",
   "comun.mjs": "e4ad08d0cf59c256e8fde43d4858765c807e6055067753fe8c243dfb6d45dbc7",
   "aviso.mjs": "6814e98409a8fe30ca29f03e52832789b0b2722c04f34af87fc7f45c3944de0e",
   "navegador.mjs": "dc330c6533e509485798ffef3aea4e9a4ca878cdc5c44147aa7794bf96d2cb67",

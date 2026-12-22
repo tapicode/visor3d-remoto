@@ -13,7 +13,7 @@ import { prepararActualizacion, aplicar, numeroMaximo } from './actualiza.mjs';
 import { leerAviso, esLocalDePrueba, URLS_AVISO } from './aviso.mjs';
 import { randomBytes, createECDH } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { sha, firmar, iguales, rutaSegura, urlPermitida, nombreArchivo, direccionValida, emparejar, PUERTOS_VISTA, rutaBloqueada, envioPermitido, NOMBRE } from './comun.mjs';
+import { TROZO, sha, firmar, iguales, rutaSegura, urlPermitida, nombreArchivo, direccionValida, emparejar, PUERTOS_VISTA, rutaBloqueada, envioPermitido, NOMBRE } from './comun.mjs';
 
 const AQUI = path.dirname(fileURLToPath(import.meta.url));
 const RAIZ = process.env.V3D_RAIZ || AQUI;
@@ -21,7 +21,9 @@ const VERSION = process.env.V3D_VERSION || 'desarrollo';
 const CONFIG = path.join(RAIZ, 'equipo.json');
 const PERFILES = path.join(RAIZ, 'perfiles');
 const CACHE = path.join(RAIZ, 'cache');
-const DESPLAZA = Number(process.env.V3D_PRUEBA_DESPLAZA || 0);
+const DATOS_CENTRAL = process.env.V3D_DATOS || path.join(os.homedir(), '.arkitektemos');
+const responde = (p) => new Promise((ok) => { const c = net.connect(p, '127.0.0.1', () => { c.destroy(); ok(true); }); c.on('error', () => ok(false)); });
+const DESPLAZA = process.env.V3D_PRUEBA_DESPLAZA !== undefined ? Number(process.env.V3D_PRUEBA_DESPLAZA) : fs.existsSync(path.join(DATOS_CENTRAL, 'clave-local')) || (await Promise.all(PUERTOS_VISTA.map(responde))).some(Boolean) ? 10000 : 0;
 const TUBO = '\\\\.\\pipe\\' + NOMBRE.toLowerCase() + '-' + sha(RAIZ.toLowerCase()).slice(0, 12);
 
 const hora = () => new Date().toLocaleTimeString('es-CO', { hour12: false });
@@ -65,12 +67,14 @@ let arranqueCentral = '', desfase = 0, indice = 0, enLinea = null, sana = false;
 function marcar(si, detalle) {
   if (si === enLinea) return;
   enLinea = si;
+  if (si) setImmediate(precargar);
+  else perdidas = 0;
   decir(si ? 'CONECTADO a la central ' + detalle + '. Esperando trabajos.' : 'Buscando la central… (' + detalle + ')');
 }
 
-let ultimoAviso = 0, ultimaApi = 0;
+let ultimoAviso = 0, ultimaApi = 0, perdidas = 0;
 async function buscarDireccion() {
-  if (Date.now() - ultimoAviso < Number(process.env.V3D_PRUEBA_CADA || 15000)) return;
+  if (Date.now() - ultimoAviso < Number(process.env.V3D_PRUEBA_CADA || 5000)) return;
   ultimoAviso = Date.now();
   const c = config(), inv = leerInvitacion();
   const fuentes = [];
@@ -84,8 +88,8 @@ async function buscarDireccion() {
     const prueba = url === process.env.V3D_PRUEBA_AVISO && esLocalDePrueba(url);
     if (!prueba && !URLS_AVISO.includes(url)) continue;
     const api = url.startsWith('https://api.github.com/');
-    if (api && Date.now() - ultimaApi < 90000) continue;
-    if (api) ultimaApi = Date.now();
+    if (api && Date.now() - ultimaApi < (perdidas < 4 ? 15000 : 90000)) continue;
+    if (api) { ultimaApi = Date.now(); perdidas++; }
     try {
       const r = await fetch(api || prueba ? url : url + '?t=' + Date.now(), { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20000), headers: { accept: 'application/vnd.github.raw+json', 'user-agent': 'arkitektemos' } });
       if (r.status !== 200) continue;
@@ -103,8 +107,8 @@ async function buscarDireccion() {
         guardarConfig({ direcciones: [...new Set([x.direccion, ...previas])].slice(0, 2) });
         indice = 0;
         decir('La central cambió de dirección; la tomé del aviso.');
+        return;
       }
-      return;
     } catch (e) { decir('Aviso de dirección descartado: ' + e.message); }
   }
 }
@@ -221,19 +225,34 @@ async function traer(trabajo, metodo, ruta, rango) {
   if (rango) base.set('g', rango);
   if (previo) base.set('si', previo.hash);
   let meta, partes = [], hecho = 0;
-  do {
+  const trozo = async (desde) => {
     const q = new URLSearchParams(base);
-    if (meta) { q.set('h', meta.llave); q.set('d', String(hecho)); }
+    if (desde) { q.set('h', meta.llave); q.set('d', String(desde)); }
     const r = await insistir(async () => {
       const x = await pedir('GET', '/v1/archivo?' + q, undefined, 60000, trabajo.senal);
       if (x.estado !== 200) throw definitivo(x.json().error || 'archivo no disponible');
       return x;
     }, trabajo.senal);
+    trabajo.bytes += r.datos.length;
+    return r;
+  };
+  do {
+    const r = await trozo(hecho);
     if (meta && r.meta.hash !== meta.llave && r.meta.llave !== meta.llave) { meta = null; partes = []; hecho = 0; continue; }
     if (!meta) meta = r.meta;
     partes.push(r.datos);
     hecho += r.datos.length;
-    trabajo.bytes += r.datos.length;
+    if (hecho === TROZO && meta.total > 2 * TROZO) {
+      const resto = [];
+      for (let d = TROZO; d < meta.total; d += TROZO) resto.push(d);
+      for (let i = 0; i < resto.length; i += 4) {
+        for (const x of await Promise.all(resto.slice(i, i + 4).map(trozo))) {
+          if (x.meta.hash !== meta.llave && x.meta.llave !== meta.llave) throw new Error('el archivo cambió mientras bajaba');
+          partes.push(x.datos);
+          hecho += x.datos.length;
+        }
+      }
+    }
   } while (!meta || hecho < meta.total);
   if (meta.estado === 304 && previo) { trabajo.cache++; return { estado: 200, cab: meta.cab, cuerpo: previo.cuerpo }; }
   let cuerpo = Buffer.concat(partes);
@@ -266,7 +285,8 @@ function guionVista(puerto) {
   const padre = JSON.stringify(panel?.origen || '');
   const escribiendo = `(()=>{let antes=false,vivas=[];const m=navigator.mediaDevices;if(m?.getUserMedia){const g=m.getUserMedia.bind(m);m.getUserMedia=async(c)=>{const s=await g(c);vivas.push(...s.getTracks());return s}}const ocupado=()=>{vivas=vivas.filter((t)=>t.readyState==='live');if(vivas.length)return true;for(const e of document.querySelectorAll('textarea'))if(e.value.trim()&&e.value!==e.defaultValue)return true;const a=document.activeElement;return !!a&&((a.tagName==='INPUT'&&/^(text|number|search)$/.test(a.type)&&a.value!==a.defaultValue)||(a.isContentEditable&&!!a.textContent.trim()))};setInterval(()=>{const o=ocupado();if(o||antes)window.parent.postMessage({tipo:'arki-ocupado',ocupado:o},${padre});antes=o},1000)})();`;
   const escena = puerto === 5300 ? `if(window!==parent&&location.pathname==='/'){const av=(l)=>parent.postMessage({tipo:'arki-escena',lista:l},${padre});av(false);const i=setInterval(()=>{if(window.__urbanismo){clearInterval(i);requestAnimationFrame(()=>requestAnimationFrame(()=>av(true)))}},300)}` : '';
-  return escena + escribiendo + `try{const n=${nombre};if(n)for(const k of ${JSON.stringify(claves)})localStorage.setItem(k,n);${puerto === 5300 ? "sessionStorage.setItem('chat3d.abierto','1');" : ''}}catch{}`;
+  const borrador = `(()=>{const K='arki.borrador';let p={};try{const g=JSON.parse(localStorage.getItem(K)||'{}');if(Date.now()-g.t<3600000)p=g.c||{}}catch{}const t0=Date.now();setInterval(()=>{const c={};document.querySelectorAll('textarea,input[type=text]').forEach((e,i)=>{const k=e.id||e.name||e.tagName+':'+e.placeholder+':'+i;if(p[k]!==undefined){if(!e.value){e.value=p[k];e.dispatchEvent(new Event('input',{bubbles:true}))}delete p[k]}if(e.value.trim()&&e.value!==e.defaultValue)c[k]=e.value});if(Date.now()-t0>600000)p={};const todo={...p,...c};try{Object.keys(todo).length?localStorage.setItem(K,JSON.stringify({t:Date.now(),c:todo})):localStorage.removeItem(K)}catch{}},700)})();`;
+  return borrador + escena + escribiendo + `try{const n=${nombre};if(n)for(const k of ${JSON.stringify(claves)})localStorage.setItem(k,n);${puerto === 5300 ? "sessionStorage.setItem('chat3d.abierto','1');" : ''}}catch{}`;
 }
 
 function relevo(puerto) {
@@ -297,6 +317,13 @@ function relevo(puerto) {
   };
 }
 
+const bajando = new Map();
+let ultimaPrecarga = 0;
+function precargar() {
+  if (pausado || Date.now() - ultimaPrecarga < 600000 || !vistas.size) return;
+  ultimaPrecarga = Date.now();
+  for (const p of vistas.values()) if (!p.adelanto || Date.now() > p.adelanto.vence) adelantar(p);
+}
 function adelantar(p) {
   const mapa = new Map(), turnos = [];
   const t = { id: 'vista', puerto: p.puerto, senal: new AbortController().signal, vigentes: new Set(), bytes: 0, cache: 0 };
@@ -308,7 +335,12 @@ function adelantar(p) {
       const previo = deCache(p.puerto, ruta);
       if (previo?.hash === hash) { mapa.set(ruta, async () => ({ estado: 200, cab: previo.cab, cuerpo: previo.cuerpo })); continue; }
       let pedido = null;
-      const uno = () => (pedido ||= traer(t, 'GET', ruta, '').catch(() => null).finally(() => { p.megas += t.bytes / 1e6; t.bytes = 0; }));
+      const uno = () => {
+        if (pedido) return pedido;
+        const clave = p.puerto + ' ' + ruta + ' ' + hash;
+        if (!bajando.has(clave)) bajando.set(clave, traer(t, 'GET', ruta, '').catch(() => null).finally(() => { bajando.delete(clave); p.megas += t.bytes / 1e6; t.bytes = 0; }));
+        return (pedido = bajando.get(clave));
+      };
       mapa.set(ruta, uno);
       turnos.push(uno);
     }
@@ -648,7 +680,7 @@ async function escucharOrdenes() {
         if (pausado) await enviar('/v1/orden-fin', { o: o.id, error: 'el equipo está detenido desde su ventana' });
         else atenderOrden(o);
       } else if (r.estado !== 200) await dormir(5000);
-    } catch { await dormir(ms); ms = Math.min(ms * 2, 30000); }
+    } catch { await dormir(ms); ms = Math.min(ms * 2, 3000); }
   }
 }
 
@@ -765,9 +797,13 @@ enlazar().then(buscarDireccion).catch((e) => decir('No pude enlazar: ' + e.messa
 latir();
 escucharOrdenes();
 actualizar();
-let listoDesde = 0;
+let listoDesde = 0, nuevaDesde = 0;
+const APLAZA = Number(process.env.V3D_PRUEBA_APLAZA || 30 * 60000);
 setInterval(() => {
-  if (!nueva || pausado || activos.size || ordenes.size || scripts.enCurso() || personaOcupada()) return (listoDesde = 0);
+  if (!nueva) return (listoDesde = nuevaDesde = 0);
+  nuevaDesde ||= Date.now();
+  const tarde = Date.now() - nuevaDesde >= APLAZA;
+  if (!tarde && (pausado || activos.size || ordenes.size || scripts.enCurso() || personaOcupada())) return (listoDesde = 0);
   if (!listoDesde) return (listoDesde = Date.now());
   if (aplicando || Date.now() - listoDesde < 2500) return;
   aplicando = true;
@@ -789,6 +825,6 @@ while (true) {
     marcar(false, e.message);
     if (config().clave) await buscarDireccion();
     await dormir(ms);
-    ms = Math.min(ms * 2, 30000);
+    ms = Math.min(ms * 2, 3000);
   }
 }
