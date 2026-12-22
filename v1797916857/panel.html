@@ -92,7 +92,7 @@ function pintar(){
   if(firmaBarra!==barra){barra=firmaBarra;$("barra").replaceChildren(...items.map(([id,nombre])=>{const d=document.createElement("div");d.className="pestana"+(id===activa?" activa":"");d.append(boton(nombre,()=>{activa=id;pintar();if(id!=="tres"&&id!=="excel")accion("pestana",id)}));if(id!=="tres"&&id!=="excel")d.append(boton("×",()=>accion("cerrar-pestana",id),"x"));return d}))}
   const propia=activa==="tres"||activa==="excel";
   if(e.pausado)for(const k of Object.keys(marcos)){marcos[k].remove();delete marcos[k]}
-  if(propia&&!marcos[activa]&&e.vistas[activa]&&e.emparejado){const f=document.createElement("iframe");f.allow="microphone; clipboard-read; clipboard-write; fullscreen";f.src=e.vistas[activa];marcos[activa]=f;$("vista").append(f)}
+  if(propia&&!marcos[activa]&&e.vistas[activa]&&e.emparejado){const f=document.createElement("iframe");f.sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-pointer-lock";f.allow="microphone; clipboard-read; clipboard-write; fullscreen";f.src=e.vistas[activa];marcos[activa]=f;$("vista").append(f)}
   for(const[k,f]of Object.entries(marcos))f.classList.toggle("activa",k===activa);
   const sin=!propia||!marcos[activa];
   $("vacio").style.display=sin?"grid":"none";

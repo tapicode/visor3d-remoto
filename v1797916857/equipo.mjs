@@ -415,7 +415,8 @@ async function subir(trabajo, nombre, datos) {
 }
 
 const activos = new Map();
-let ultimaCaptura = null, trabajoActual = '', pausado = false;
+const DETENIDO = path.join(RAIZ, 'detenido');
+let ultimaCaptura = null, trabajoActual = '', pausado = fs.existsSync(DETENIDO);
 async function correr(d) {
   const control = new AbortController();
   const trabajo = { id: d.id, llave: randomBytes(24).toString('hex'), senal: control.signal, control, vigentes: new Set(), bytes: 0, cache: 0 };
@@ -532,6 +533,7 @@ async function accion(a) {
   if (a.accion === 'permitir') { scripts.permitir(!!a.valor); decir('Permitir scripts: ' + (a.valor ? 'ENCENDIDO' : 'apagado')); }
   else if (a.accion === 'detener') {
     pausado = true;
+    try { fs.writeFileSync(DETENIDO, new Date().toISOString()); } catch (e) { decir('No pude guardar el estado detenido: ' + e.message); }
     scripts.permitir(false);
     for (const c of ordenes.values()) c.abort();
     for (const c of activos.values()) c.control.abort();
@@ -540,7 +542,7 @@ async function accion(a) {
     for (const cortar of cortarRelevos) cortar();
     await visible.cerrar();
     decir('DETENIDO TODO desde la ventana del programa.');
-  } else if (a.accion === 'reanudar') { pausado = false; decir('Reanudado.'); }
+  } else if (a.accion === 'reanudar') { fs.rmSync(DETENIDO, { force: true }); pausado = false; decir('Reanudado.'); }
   else if (a.accion === 'direccion') {
     const d = direccionValida(a.valor);
     if (!d) throw new Error('esa dirección no es válida: debe empezar por https://');
@@ -583,6 +585,7 @@ try {
   salir(1);
 }
 await abrirVistas();
+if (pausado) decir('Sigue DETENIDO desde la última vez: presiona Reanudar en la ventana.');
 panel = await abrirPanel({ html: path.join(AQUI, 'panel.html'), perfil: path.join(PERFILES, 'panel'), estado: estadoPanel, captura: () => ultimaCaptura?.datos, accion, marcos: PUERTOS_VISTA.map((p) => 'http://127.0.0.1:' + (p + DESPLAZA)) });
 if (VERSION !== 'desarrollo') { sana = true; fs.writeFileSync(path.join(AQUI, 'sana'), ''); }
 decir('Buscando la central…');
@@ -591,7 +594,7 @@ escucharOrdenes();
 actualizar();
 let ms = 1000;
 while (true) {
-  if (nueva && !activos.size && !ordenes.size) { decir('Actualizado. Reiniciando…'); const m = aplicar(RAIZ, VERSION, nueva); if (m.repositorio) guardarConfig({ repositorio: m.repositorio }); salir(75); }
+  if (nueva && !pausado && !activos.size && !ordenes.size) { decir('Actualizado. Reiniciando…'); const m = aplicar(RAIZ, VERSION, nueva); if (m.repositorio) guardarConfig({ repositorio: m.repositorio }); salir(75); }
   if (pausado || nueva || activos.size >= INFO.cupos) { await dormir(500); continue; }
   try {
     const r = await enviar('/v1/tomar', { info: INFO }, 40000);
