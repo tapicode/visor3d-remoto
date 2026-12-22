@@ -1,0 +1,16 @@
+{
+ "producto": "Arkitektemos",
+ "numero": 1797913305,
+ "version": "v1797913305",
+ "archivos": {
+  "equipo.mjs": "3cf1399944a516a1bcd34e9e28779ecfb1a130dd30d0e2e58f710545f8bba3f3",
+  "comun.mjs": "5c32bfe0cf84cbd3fb282c2a95708015c77db250e4e63c841211af15addd0d5e",
+  "navegador.mjs": "b3e1fb59a176a04ea4a109b0f24c766d0486ebbcf45dee523fa9a38ba1644840",
+  "visible.mjs": "77eac6a37aa06e6883149d748bde35e6c1f491a3d2ffda9fdb219c827ed92d5e",
+  "scripts.mjs": "59ab33f003cb9ca6e4ca4d09a504cbfce5504f3423d554b1395083b4ad2bffdb",
+  "lanzar.ps1": "f2b792afbc8aa44ed7c2f453b95c5a9f9479b32132b6d4eabd19f0a48ae9c037",
+  "actualiza.mjs": "55df518d5914c680ed20868b18695423f4d2a83aa626716881d71cd7d3c46592",
+  "panel.mjs": "7091db3a3fba025c2e14834c22ee4014ac13243ddf37b91afda566be7d20292f",
+  "panel.html": "1c0d1937d84e12a0495fec2618a29ecce9fc63cdf314875fad777f956d9ef61a"
+ }
+}
