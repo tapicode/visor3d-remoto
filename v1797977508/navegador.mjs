@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 
+export const SIN_FRENO = ['--force_high_performance_gpu', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling'];
 const OPC = ['--headless=new', '--use-angle=d3d11', '--force_high_performance_gpu', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--mute-audio', '--hide-scrollbars', '--force-color-profile=srgb', '--no-first-run', '--no-default-browser-check'];
 export const textoConsola = (x) => x.args.map((a) => a.value !== undefined ? (typeof a.value === 'object' ? JSON.stringify(a.value) : String(a.value)) : a.description || a.type).join(' ').slice(0, 300);
 
@@ -28,7 +29,7 @@ export async function abrirNavegador(perfiles, perfil, { errores, visible = fals
   fs.mkdirSync(dir, { recursive: true });
   const marca = path.join(dir, 'DevToolsActivePort');
   fs.rmSync(marca, { force: true });
-  const opciones = visible ? [...(process.env.V3D_PRUEBA_OCULTO ? ['--headless=new'] : []), '--no-first-run', '--no-default-browser-check', '--disable-sync', '--new-window', '--window-size=1280,860'] : OPC;
+  const opciones = visible ? [...(process.env.V3D_PRUEBA_OCULTO ? ['--headless=new'] : []), '--no-first-run', '--no-default-browser-check', '--disable-sync', '--new-window', '--window-size=1280,860', ...SIN_FRENO] : OPC;
   const proc = spawn(buscarNavegador(), [...opciones, '--remote-debugging-pipe', '--user-data-dir=' + dir, 'about:blank'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: !visible });
   navegadores.add(proc);
   const salida = proc.stdio[3], entrada = proc.stdio[4];

@@ -31,7 +31,7 @@ async function bajar(url, max) {
 
 const leer = (f) => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return ''; } };
 
-function numeroMaximo(raiz, version) {
+export function numeroMaximo(raiz, version) {
   const a = Number(leer(path.join(raiz, 'numero-maximo.txt'))) || 0;
   let b = 0;
   try { b = Number(JSON.parse(fs.readFileSync(path.join(raiz, 'versiones', version, 'manifiesto.json'), 'utf8')).numero) || 0; } catch {}

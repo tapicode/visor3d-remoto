@@ -1,17 +1,17 @@
 {
  "producto": "Arkitektemos",
- "numero": 1797942972,
- "version": "v1797942972",
+ "numero": 1797977508,
+ "version": "v1797977508",
  "archivos": {
-  "equipo.mjs": "9bff7a7b224433ff4cb6e4c45471c0a836d472125adfc75195ae996d381b3c2e",
+  "equipo.mjs": "5da315214e950d21111e0399fc9c6d86efdeb74e5c045984218d58bbe97b311e",
   "comun.mjs": "e4ad08d0cf59c256e8fde43d4858765c807e6055067753fe8c243dfb6d45dbc7",
   "aviso.mjs": "6814e98409a8fe30ca29f03e52832789b0b2722c04f34af87fc7f45c3944de0e",
-  "navegador.mjs": "b3e1fb59a176a04ea4a109b0f24c766d0486ebbcf45dee523fa9a38ba1644840",
+  "navegador.mjs": "dc330c6533e509485798ffef3aea4e9a4ca878cdc5c44147aa7794bf96d2cb67",
   "visible.mjs": "77eac6a37aa06e6883149d748bde35e6c1f491a3d2ffda9fdb219c827ed92d5e",
   "scripts.mjs": "db3e52d211d46cf579acdeed4658291a7f08391372bf69f78c55226fbf308041",
   "lanzar.ps1": "f2b792afbc8aa44ed7c2f453b95c5a9f9479b32132b6d4eabd19f0a48ae9c037",
-  "actualiza.mjs": "55df518d5914c680ed20868b18695423f4d2a83aa626716881d71cd7d3c46592",
-  "panel.mjs": "7091db3a3fba025c2e14834c22ee4014ac13243ddf37b91afda566be7d20292f",
-  "panel.html": "95d71da4d0b3671619dd7145da5b80b71c5ead6d5fcf9a8ddef456d788a52b60"
+  "actualiza.mjs": "21dae190b14ea72a626ff23b9d6cd8cf4906bfea5245f29b93c47241d5346f44",
+  "panel.mjs": "ed98e8755d883efdba128d94b891e6ffcd201324fa45b29224a7d84c502325b2",
+  "panel.html": "122826ae13abd6038e79fe8781c75ff294145655ea8a02656e35922e985325e4"
  }
 }

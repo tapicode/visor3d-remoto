@@ -8,22 +8,35 @@
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;display:flex;flex-direction:column;font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:#1d1d1b;background:#eceae5;overflow:hidden}
-header{display:flex;align-items:center;gap:6px;height:44px;padding:0 10px;background:#f6f5f2;border-bottom:1px solid #dcd9d2}
+header{display:flex;align-items:center;gap:6px;height:36px;flex:none;padding:0 8px;background:#f6f5f2;border-bottom:1px solid #dcd9d2;font-size:13px}
+header input,header button{padding:1px 10px;height:28px}
+header .pestana{height:30px}
+#actualizando{white-space:nowrap;font-weight:600}
+#actualizando:empty{display:none}
 nav{display:flex;align-items:center;gap:4px;flex:1;min-width:0;overflow:hidden}
 input,button{font:inherit;padding:5px 12px;border-radius:8px;border:1px solid #cfccc4;background:#fff;color:inherit}
 button{cursor:pointer;white-space:nowrap}
 .pestana{display:flex;align-items:center;border:1px solid transparent;border-radius:8px;min-width:0}
 .pestana button{border:0;background:none;overflow:hidden;text-overflow:ellipsis;max-width:200px}
-.pestana .x{padding:5px 8px}
+header .pestana .x{padding:1px 8px}
 .pestana.activa{background:#fff;border-color:#cfccc4;font-weight:600}
 button.fuerte{background:#1d1d1b;border-color:#1d1d1b;color:#fff}
 button.alto{background:#a32d22;border-color:#a32d22;color:#fff}
-main{flex:1;position:relative;background:#fff}
+main{flex:1;min-height:0;position:relative;background:#fff}
 iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:none}
 iframe.activa{display:block}
-#vacio{position:absolute;inset:0;display:none;place-content:center;justify-items:center;gap:12px;text-align:center;padding:24px}
+#carga{position:absolute;inset:0;z-index:1;display:none;place-content:center;justify-items:center;gap:14px;text-align:center;padding:24px;background:#fff}
+#carga.ver{display:grid}
+#cargaTexto{font-size:18px;font-weight:600}
+#cargaTiempo{font-variant-numeric:tabular-nums}
+#cargaBarra{width:min(420px,70vw);height:8px;border-radius:4px;background:#e2e0da;overflow:hidden}
+#cargaRelleno{display:block;height:100%;width:30%;background:#1d1d1b;border-radius:4px}
+#cargaBarra.sinDato #cargaRelleno{animation:ir 1.4s ease-in-out infinite alternate}
+@keyframes ir{from{margin-left:0}to{margin-left:70%}}
+#reintentar[hidden]{display:none}
+#vacio{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;text-align:center;padding:24px}
 #vacio img{max-width:720px;width:100%;border:1px solid #dcd9d2;border-radius:8px}
-aside{position:fixed;top:48px;right:8px;bottom:8px;width:380px;overflow:auto;display:none;background:#f6f5f2;border:1px solid #cfccc4;border-radius:12px;padding:12px;box-shadow:0 12px 32px rgba(0,0,0,.14);z-index:2}
+aside{position:fixed;top:40px;right:8px;bottom:8px;width:380px;overflow:auto;display:none;background:#f6f5f2;border:1px solid #cfccc4;border-radius:12px;padding:12px;box-shadow:0 12px 32px rgba(0,0,0,.14);z-index:2}
 aside.abierto{display:grid;gap:12px;align-content:start}
 section{background:#fff;border:1px solid #e2e0da;border-radius:10px;padding:12px;display:grid;gap:8px}
 h2{font-size:14px;margin:0}
@@ -36,18 +49,19 @@ label.llave input{width:18px;height:18px}
 #punto{width:10px;height:10px;border-radius:50%;background:#a32d22;flex:none}
 #punto.bien{background:#2f7d46}
 #nueva{display:none;width:320px}
-#permiso{background:#a32d22;color:#fff;border-radius:8px;padding:3px 10px;font-weight:600;white-space:nowrap}
+#permiso{background:#a32d22;color:#fff;border-radius:6px;padding:2px 10px;font-weight:600;white-space:nowrap}
 #permiso[hidden]{display:none}
 </style>
 <header>
 <nav id="barra"></nav>
 <input id="nueva" placeholder="Dirección y Enter">
 <button id="mas" title="Página nueva">+</button>
+<span id="actualizando" role="status"></span>
 <span id="permiso" hidden>Claude puede trabajar en este PC</span>
 <span id="punto"></span><span id="conexion">Abriendo</span>
 <button id="ajustes">Ajustes</button>
 </header>
-<main id="vista"><div id="vacio"><div id="rotulo"></div><button id="frente">Traer la pestaña al frente</button></div></main>
+<main id="vista"><div id="vacio"><div id="rotulo">Abriendo…</div><button id="frente" style="display:none">Traer la pestaña al frente</button></div><div id="carga" role="status"><div id="cargaTexto"></div><div id="cargaBarra" class="sinDato"><span id="cargaRelleno"></span></div><div id="cargaTiempo"></div><button id="reintentar" hidden>Reintentar</button></div></main>
 <aside id="panel">
 <section>
 <div id="trabajo"></div>
@@ -83,7 +97,39 @@ sessionStorage.t=t;
 history.replaceState(null,"","/");
 const $=id=>document.getElementById(id);
 let foto=0,pausado=false,firma="",barra="",activa="tres",e=null;
-const marcos={};
+const marcos={},cargas={};
+let avisado=0;
+const LENTO=90000,QUIETO=120000;
+function quitarMarco(k){marcos[k]?.remove();delete marcos[k];delete cargas[k]}
+function pintarCarga(){
+  const c=cargas[activa],caja=$("carga");
+  if(!c){caja.classList.remove("ver");return}
+  const ahora=Date.now(),fallo=!!e?.falloVista?.[activa];
+  if(c.cargado&&(c.escena?ahora-c.cambio>QUIETO*5:c.pct===null||c.pct>=100||ahora-c.cambio>QUIETO))c.listo=true;
+  if(c.pct>=100)c.listo=true;
+  caja.classList.toggle("ver",fallo||!c.listo);
+  if(!fallo&&c.listo)return;
+  const nombre=activa==="excel"?"el Excel":"el 3D",lento=ahora-c.cambio>LENTO;
+  $("cargaTexto").textContent=fallo?"No se pudo abrir "+nombre+".":c.texto||"Abriendo "+nombre+"…";
+  $("cargaBarra").hidden=fallo;
+  $("cargaBarra").classList.toggle("sinDato",c.pct===null);
+  $("cargaRelleno").style.width=(c.pct===null?30:c.pct)+"%";
+  $("cargaTiempo").textContent=fallo?"Revisa que el computador principal siga encendido.":(c.pct===null?"":Math.round(c.pct)+" % · ")+Math.floor((ahora-c.inicio)/1000)+" s"+(lento?" · está tardando más de lo normal":"");
+  $("reintentar").hidden=!(fallo||lento);
+}
+addEventListener("message",x=>{
+  const k=Object.keys(marcos).find(k=>marcos[k].contentWindow===x.source);
+  if(!k||x.origin!==new URL(marcos[k].src).origin)return;
+  const d=x.data;
+  if(!d||typeof d!=="object")return;
+  if(d.tipo==="arki-carga"&&typeof d.porcentaje==="number"&&d.porcentaje>=0&&d.porcentaje<=100){
+    const c=cargas[k],texto=typeof d.texto==="string"?d.texto.slice(0,80):"";
+    if(d.porcentaje!==c.pct||texto!==c.texto)c.cambio=Date.now();
+    c.pct=d.porcentaje;c.texto=texto;c.listo=d.porcentaje>=100;if(c.listo)c.escena=false;pintarCarga();
+  }
+  if(d.tipo==="arki-escena"&&typeof d.lista==="boolean"){const c=cargas[k];c.escena=!d.lista;c.listo=d.lista;pintarCarga()}
+  if(d.tipo==="arki-ocupado"&&typeof d.ocupado==="boolean"&&(!d.ocupado||Date.now()-avisado>3000)){avisado=d.ocupado?Date.now():0;pedir("/api/accion",{method:"POST",body:JSON.stringify({accion:"ocupado",valor:d.ocupado})}).catch(()=>{})}
+});
 const pedir=(u,o={})=>fetch(u,{...o,headers:{"x-token":t,...o.headers}});
 async function accion(accion,valor){
   $("aviso").textContent="…";
@@ -99,18 +145,20 @@ function pintar(){
   const firmaBarra=JSON.stringify([items,activa]);
   if(firmaBarra!==barra){barra=firmaBarra;$("barra").replaceChildren(...items.map(([id,nombre])=>{const d=document.createElement("div");d.className="pestana"+(id===activa?" activa":"");d.append(boton(nombre,()=>{activa=id;pintar();if(id!=="tres"&&id!=="excel")accion("pestana",id)}));if(id!=="tres"&&id!=="excel")d.append(boton("×",()=>accion("cerrar-pestana",id),"x"));return d}))}
   const propia=activa==="tres"||activa==="excel";
-  if(e.pausado)for(const k of Object.keys(marcos)){marcos[k].remove();delete marcos[k]}
-  if(propia&&!marcos[activa]&&e.vistas[activa]&&e.emparejado&&e.conectado){const f=document.createElement("iframe");f.sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-pointer-lock";f.allow="microphone; clipboard-read; clipboard-write; fullscreen";f.src=e.vistas[activa];marcos[activa]=f;$("vista").append(f)}
+  if(e.pausado)for(const k of Object.keys(marcos))quitarMarco(k);
+  if(propia&&!marcos[activa]&&e.vistas[activa]&&e.emparejado&&e.conectado){const f=document.createElement("iframe");f.sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-pointer-lock";f.allow="microphone; clipboard-read; clipboard-write; fullscreen";f.src=e.vistas[activa];marcos[activa]=f;const c=cargas[activa]={inicio:Date.now(),cambio:Date.now(),pct:null,texto:"",cargado:false,listo:false,escena:false};f.onload=()=>{c.cargado=true;pintarCarga()};$("vista").append(f)}
   for(const[k,f]of Object.entries(marcos))f.classList.toggle("activa",k===activa);
   const sin=!propia||!marcos[activa];
   $("vacio").style.display=sin?"grid":"none";
   $("frente").style.display=propia?"none":"";
   $("rotulo").textContent=e.pausado?"Todo está detenido. Abre Ajustes y presiona Reanudar.":!propia?"Esta página está abierta en la ventana del navegador del programa.":!e.emparejado?(e.enlace||"Enlazando con tu computador principal…"):!e.conectado?"Buscando tu computador principal…":"El puerto de esta vista está ocupado en este equipo.";
+  pintarCarga();
 }
 async function ver(){
   try{const r=await pedir("/api/estado");if(!r.ok)throw 0;e=await r.json()}catch{$("conexion").textContent="El programa está cerrado";$("punto").className="";return}
   pausado=e.pausado;
   $("permiso").hidden=!e.permitir;
+  $("actualizando").textContent=e.actualizando==="ya"?"Actualizando…":e.actualizando?"Actualizando al terminar lo que está en curso…":"";
   $("conexion").textContent=e.pausado?"Detenido":!e.emparejado?"Sin enlazar":e.conectado?"Conectado":"Buscando la central";
   $("punto").className=!e.pausado&&e.conectado?"bien":"";
   $("detener").textContent=e.pausado?"Reanudar":"Detener todo";
@@ -127,6 +175,8 @@ async function ver(){
   const nueva=JSON.stringify(e.historial);
   if(nueva!==firma){firma=nueva;$("historial").replaceChildren(...(e.historial.length?e.historial.map(h=>{const d=document.createElement("details"),s=document.createElement("summary"),a=document.createElement("pre"),b=document.createElement("pre");s.textContent=new Date(h.fecha).toLocaleString("es-CO")+" · "+h.tipo+" · "+h.resultado;a.textContent=h.texto;b.textContent=h.salida||"(sin salida)";d.append(s,a,b);return d}):[document.createTextNode("Todavía no se ha ejecutado ninguno.")]))}
 }
+$("reintentar").onclick=()=>{quitarMarco(activa);if(e?.falloVista)e.falloVista[activa]=false;pintar()};
+setInterval(pintarCarga,500);
 $("permitir").onchange=x=>accion("permitir",x.target.checked);
 $("detener").onclick=()=>accion(pausado?"reanudar":"detener");
 $("frente").onclick=()=>accion("pestana",activa);

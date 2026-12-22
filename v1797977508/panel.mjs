@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { iguales } from './comun.mjs';
-import { buscarNavegador, navegadores, matar } from './navegador.mjs';
+import { buscarNavegador, navegadores, matar, SIN_FRENO } from './navegador.mjs';
 
 export async function abrirPanel({ html, perfil, estado, captura, accion, marcos = [] }) {
   const token = randomBytes(24).toString('hex');
@@ -29,7 +29,7 @@ export async function abrirPanel({ html, perfil, estado, captura, accion, marcos
   origen = 'http://127.0.0.1:' + servidor.address().port;
   const mostrar = () => {
     if (process.env.V3D_PRUEBA_PANEL) return fs.writeFileSync(process.env.V3D_PRUEBA_PANEL, origen + '/#' + token);
-    const p = spawn(buscarNavegador(), ['--app=' + origen + '/#' + token, '--user-data-dir=' + perfil, '--no-first-run', '--no-default-browser-check', '--disable-sync', '--window-size=1366,768'], { stdio: 'ignore' });
+    const p = spawn(buscarNavegador(), ['--app=' + origen + '/#' + token, '--user-data-dir=' + perfil, '--no-first-run', '--no-default-browser-check', '--disable-sync', '--window-size=1366,768', ...SIN_FRENO], { stdio: 'ignore' });
     if (!ventana || ventana.exitCode !== null) { ventana = p; navegadores.add(p); p.on('exit', () => navegadores.delete(p)); }
   };
   mostrar();

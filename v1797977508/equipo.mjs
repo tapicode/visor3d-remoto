@@ -9,7 +9,7 @@ import { abrirNavegador, buscarNavegador, navegadores, matar } from './navegador
 import { Visible } from './visible.mjs';
 import { Scripts } from './scripts.mjs';
 import { abrirPanel } from './panel.mjs';
-import { prepararActualizacion, aplicar } from './actualiza.mjs';
+import { prepararActualizacion, aplicar, numeroMaximo } from './actualiza.mjs';
 import { leerAviso, esLocalDePrueba, URLS_AVISO } from './aviso.mjs';
 import { randomBytes, createECDH } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -245,6 +245,7 @@ async function traer(trabajo, metodo, ruta, rango) {
 }
 
 const TOKEN_VISTA = randomBytes(24).toString('hex');
+let enviandoVista = 0, ocupadoHasta = 0;
 const entradas = new Map();
 const cortarRelevos = [];
 const proxies = new Map();
@@ -262,7 +263,10 @@ function cabecerasVista(cab, local) {
 function guionVista(puerto) {
   const nombre = JSON.stringify(config().persona || '').replace(/</g, '\\u003c');
   const claves = puerto === 5300 ? ['chat3d.nombre'] : ['taller.autor', 'taller_nombre'];
-  return `try{const n=${nombre};if(n)for(const k of ${JSON.stringify(claves)})localStorage.setItem(k,n);${puerto === 5300 ? "sessionStorage.setItem('chat3d.abierto','1');" : ''}}catch{}`;
+  const padre = JSON.stringify(panel?.origen || '');
+  const escribiendo = `(()=>{let antes=false,vivas=[];const m=navigator.mediaDevices;if(m?.getUserMedia){const g=m.getUserMedia.bind(m);m.getUserMedia=async(c)=>{const s=await g(c);vivas.push(...s.getTracks());return s}}const ocupado=()=>{vivas=vivas.filter((t)=>t.readyState==='live');if(vivas.length)return true;for(const e of document.querySelectorAll('textarea'))if(e.value.trim()&&e.value!==e.defaultValue)return true;const a=document.activeElement;return !!a&&((a.tagName==='INPUT'&&/^(text|number|search)$/.test(a.type)&&a.value!==a.defaultValue)||(a.isContentEditable&&!!a.textContent.trim()))};setInterval(()=>{const o=ocupado();if(o||antes)window.parent.postMessage({tipo:'arki-ocupado',ocupado:o},${padre});antes=o},1000)})();`;
+  const escena = puerto === 5300 ? `if(window!==parent&&location.pathname==='/'){const av=(l)=>parent.postMessage({tipo:'arki-escena',lista:l},${padre});av(false);const i=setInterval(()=>{if(window.__urbanismo){clearInterval(i);requestAnimationFrame(()=>requestAnimationFrame(()=>av(true)))}},300)}` : '';
+  return escena + escribiendo + `try{const n=${nombre};if(n)for(const k of ${JSON.stringify(claves)})localStorage.setItem(k,n);${puerto === 5300 ? "sessionStorage.setItem('chat3d.abierto','1');" : ''}}catch{}`;
 }
 
 function relevo(puerto) {
@@ -293,6 +297,36 @@ function relevo(puerto) {
   };
 }
 
+function adelantar(p) {
+  const mapa = new Map(), turnos = [];
+  const t = { id: 'vista', puerto: p.puerto, senal: new AbortController().signal, vigentes: new Set(), bytes: 0, cache: 0 };
+  const lista = (async () => {
+    const r = await pedir('GET', '/v1/lista?p=' + p.puerto, undefined, 20000);
+    if (r.estado !== 200) return;
+    for (const [ruta, hash] of r.json().archivos || []) {
+      if (!rutaSegura(ruta) || rutaBloqueada(ruta)) continue;
+      const previo = deCache(p.puerto, ruta);
+      if (previo?.hash === hash) { mapa.set(ruta, async () => ({ estado: 200, cab: previo.cab, cuerpo: previo.cuerpo })); continue; }
+      let pedido = null;
+      const uno = () => (pedido ||= traer(t, 'GET', ruta, '').catch(() => null).finally(() => { p.megas += t.bytes / 1e6; t.bytes = 0; }));
+      mapa.set(ruta, uno);
+      turnos.push(uno);
+    }
+    let i = 0;
+    for (let k = 0; k < 10; k++) (async () => { while (i < turnos.length && !pausado) await turnos[i++](); })();
+  })().catch(() => {});
+  return { mapa, lista, vence: Date.now() + 120000 };
+}
+async function adelantado(p, ruta) {
+  const a = p.adelanto;
+  if (!a || Date.now() > a.vence) return null;
+  await a.lista;
+  const f = a.mapa.get(ruta);
+  if (!f) return null;
+  a.mapa.delete(ruta);
+  return f();
+}
+
 async function atenderVista(p, req, res) {
   const { local, puerto } = p;
   const fin = (estado, cab, cuerpo = Buffer.alloc(0)) => { res.writeHead(estado, { ...cab, 'content-length': cuerpo.length }); res.end(cuerpo); };
@@ -306,7 +340,9 @@ async function atenderVista(p, req, res) {
     for await (const c of req) { n += c.length; if (n > 21 * 1024 * 1024) return fin(413, {}); partes.push(c); }
     if (pausado) return fin(503, {});
     const q = new URLSearchParams({ p: String(puerto), r: req.url, ct: req.headers['content-type'] || '', n: req.headers['x-nombre-archivo'] || '', x: req.headers['x-puente'] === '1' ? '1' : '0', o: '1' });
-    const r = await pedir('POST', '/v1/vista?' + q, Buffer.concat(partes), 180000);
+    enviandoVista++;
+    let r;
+    try { r = await pedir('POST', '/v1/vista?' + q, Buffer.concat(partes), 180000); } finally { enviandoVista--; }
     if (r.estado !== 200) return fin(r.estado, {});
     const cab = { ...r.meta.cab, 'cache-control': 'no-store' };
     delete cab['content-length'];
@@ -314,7 +350,16 @@ async function atenderVista(p, req, res) {
   }
   if (req.url === '/__arki.js' && req.method === 'GET') return fin(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }, Buffer.from(guionVista(puerto)));
   const t = { id: 'vista', puerto, senal: new AbortController().signal, vigentes: new Set(), bytes: 0, cache: 0 };
-  const a = await traer(t, req.method, req.url, req.headers.range || '');
+  const documento = req.method === 'GET' && /^(iframe|document)$/.test(req.headers['sec-fetch-dest'] || '');
+  if (documento) { p.fallo = false; p.adelanto = adelantar(p); }
+  let a;
+  try {
+    a = (req.method === 'GET' && !req.headers.range && !documento && await adelantado(p, req.url)) || await traer(t, req.method, req.url, req.headers.range || '');
+  } catch (e) {
+    if (documento) p.fallo = true;
+    throw e;
+  }
+  if (documento && a.estado >= 400) p.fallo = true;
   const cab = cabecerasVista({ ...a.cab, 'cache-control': 'no-cache' }, local);
   delete cab['content-length'];
   p.megas += t.bytes / 1e6;
@@ -543,7 +588,11 @@ async function latir() {
     await dormir(5000);
     try {
       const r = await enviar('/v1/latido', { info: INFO, trabajos: [...activos.keys(), ...ordenes.keys()] }, 15000);
-      if (r.estado === 200) for (const id of r.json().cancelar) { activos.get(id)?.control.abort(); ordenes.get(id)?.abort(); }
+      if (r.estado === 200) {
+        const x = r.json();
+        for (const id of x.cancelar) { activos.get(id)?.control.abort(); ordenes.get(id)?.abort(); }
+        if (Number.isSafeInteger(x.publicada)) perseguir(x.publicada);
+      }
     } catch (e) { marcar(false, e.message); }
   }
 }
@@ -590,7 +639,7 @@ async function atenderOrden(o) {
 async function escucharOrdenes() {
   let ms = 1000;
   while (true) {
-    if (pausado || nueva || ordenes.size >= 4) { await dormir(500); continue; }
+    if (pausado || (nueva && !personaOcupada()) || ordenes.size >= 4) { await dormir(500); continue; }
     try {
       const r = await enviar('/v1/ordenes', { info: INFO }, 40000);
       ms = 1000;
@@ -603,7 +652,19 @@ async function escucharOrdenes() {
   }
 }
 
-let nueva = null, avisoActualizacion = '';
+let nueva = null, avisoActualizacion = '', aplicando = false, anunciada = 0, persiguiendo = false;
+const personaOcupada = () => enviandoVista > 0 || Date.now() < ocupadoHasta;
+async function perseguir(numero) {
+  if (VERSION === 'desarrollo' || numero <= anunciada) return;
+  anunciada = numero;
+  if (persiguiendo) return;
+  persiguiendo = true;
+  for (let i = 0; i < 90 && !nueva && numeroMaximo(RAIZ, VERSION) < anunciada; i++) {
+    try { await actualizarAhora(); } catch (e) { avisoActualizacion = 'no pude actualizar: ' + e.message; }
+    if (!nueva) await dormir(Number(process.env.V3D_PRUEBA_CADA || 10000));
+  }
+  persiguiendo = false;
+}
 let buscando = null;
 const actualizarAhora = () => buscando ||= buscarVersion().finally(() => { buscando = null; });
 async function buscarVersion() {
@@ -634,6 +695,7 @@ async function accion(a) {
     else fs.rmSync(PERMITIDO, { force: true });
     decir('Permitir que Claude trabaje en este PC: ' + (scripts.permitido ? 'ENCENDIDO' : 'apagado'));
   }
+  else if (a.accion === 'ocupado') ocupadoHasta = a.valor ? Date.now() + 8000 : 0;
   else if (a.accion === 'persona') { guardarConfig({ persona: String(a.valor || '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 30) }); }
   else if (a.accion === 'detener') {
     pausado = true;
@@ -677,7 +739,7 @@ const estadoPanel = async () => ({
   megas: Math.round([...vistas.values()].reduce((n, p) => n + p.megas, 0) * 10) / 10,
   version: VERSION, equipo: INFO.nombre, gpu: INFO.gpu, software: INFO.software, conectado: !!enLinea, pausado, permitir: scripts.permitido, elevado: scripts.elevado,
   trabajo: trabajoActual || (scripts.enCurso() ? 'ejecutando un script' : ''), direccion: [].concat(config().direcciones || [])[0] || '', repositorio: config().repositorio || '',
-  emparejado: !!config().clave, enlace, persona: config().persona || '', actualizacion: avisoActualizacion, captura: ultimaCaptura ? ultimaCaptura.fecha : 0, historial: scripts.historial(30),
+  emparejado: !!config().clave, enlace, falloVista: { tres: !!vistas.get(5300)?.fallo, excel: !!vistas.get(5201)?.fallo }, actualizando: nueva ? (personaOcupada() || activos.size || ordenes.size || scripts.enCurso() ? 'espera' : 'ya') : '', persona: config().persona || '', actualizacion: avisoActualizacion, captura: ultimaCaptura ? ultimaCaptura.fecha : 0, historial: scripts.historial(30),
 });
 
 process.title = NOMBRE;
@@ -703,10 +765,20 @@ enlazar().then(buscarDireccion).catch((e) => decir('No pude enlazar: ' + e.messa
 latir();
 escucharOrdenes();
 actualizar();
+let listoDesde = 0;
+setInterval(() => {
+  if (!nueva || pausado || activos.size || ordenes.size || scripts.enCurso() || personaOcupada()) return (listoDesde = 0);
+  if (!listoDesde) return (listoDesde = Date.now());
+  if (aplicando || Date.now() - listoDesde < 2500) return;
+  aplicando = true;
+  decir('Actualizado. Reiniciando…');
+  const m = aplicar(RAIZ, VERSION, nueva);
+  if (m.repositorio) guardarConfig({ repositorio: m.repositorio });
+  salir(75);
+}, 500);
 let ms = 1000;
 while (true) {
-  if (nueva && !pausado && !activos.size && !ordenes.size) { decir('Actualizado. Reiniciando…'); const m = aplicar(RAIZ, VERSION, nueva); if (m.repositorio) guardarConfig({ repositorio: m.repositorio }); salir(75); }
-  if (pausado || nueva || activos.size >= INFO.cupos) { await dormir(500); continue; }
+  if (pausado || (nueva && !personaOcupada()) || activos.size >= INFO.cupos) { await dormir(500); continue; }
   try {
     const r = await enviar('/v1/tomar', { info: INFO }, 40000);
     ms = 1000;
