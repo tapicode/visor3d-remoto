@@ -10,6 +10,7 @@ import { Visible } from './visible.mjs';
 import { Scripts } from './scripts.mjs';
 import { abrirPanel } from './panel.mjs';
 import { prepararActualizacion, aplicar } from './actualiza.mjs';
+import { leerAviso, esLocalDePrueba, URLS_AVISO } from './aviso.mjs';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { sha, firmar, iguales, rutaSegura, urlPermitida, nombreArchivo, direccionValida, emparejar, PUERTOS_VISTA, rutaBloqueada, envioPermitido, NOMBRE } from './comun.mjs';
@@ -52,7 +53,7 @@ await new Promise((ok) => {
 });
 
 function limpiarRestos() {
-  spawnSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process -Filter "Name=\'chrome.exe\' or Name=\'msedge.exe\'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:V3D_PERFILES) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'], { windowsHide: true, env: { ...process.env, V3D_PERFILES: PERFILES } });
+  spawnSync(POWERSHELL, ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process -Filter "Name=\'chrome.exe\' or Name=\'msedge.exe\'" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:V3D_PERFILES) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'], { windowsHide: true, env: { ...process.env, V3D_PERFILES: PERFILES } });
 }
 
 const idArchivo = path.join(RAIZ, 'id.txt');
@@ -65,6 +66,68 @@ function marcar(si, detalle) {
   if (si === enLinea) return;
   enLinea = si;
   decir(si ? 'CONECTADO a la central ' + detalle + '. Esperando trabajos.' : 'Buscando la central… (' + detalle + ')');
+}
+
+let ultimoAviso = 0, ultimaApi = 0;
+async function buscarDireccion() {
+  if (Date.now() - ultimoAviso < Number(process.env.V3D_PRUEBA_CADA || 15000)) return;
+  ultimoAviso = Date.now();
+  const c = config(), inv = c.clave ? null : leerInvitacion();
+  const aviso = c.clave ? c.aviso : inv?.aviso;
+  if (!aviso?.clave) return;
+  const archivoNumero = path.join(RAIZ, 'aviso-numero');
+  let minimo = 0;
+  try { minimo = Number(fs.readFileSync(archivoNumero, 'utf8')) || 0; } catch {}
+  for (const url of [].concat(aviso.urls || [])) {
+    const prueba = url === process.env.V3D_PRUEBA_AVISO && esLocalDePrueba(url);
+    if (!prueba && !URLS_AVISO.includes(url)) continue;
+    const api = url.startsWith('https://api.github.com/');
+    if (api && Date.now() - ultimaApi < 90000) continue;
+    if (api) ultimaApi = Date.now();
+    try {
+      const r = await fetch(api || prueba ? url : url + '?t=' + Date.now(), { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20000), headers: { accept: 'application/vnd.github.raw+json', 'user-agent': 'arkitektemos' } });
+      if (r.status !== 200) continue;
+      const texto = await r.text();
+      if (texto.length > 100000) continue;
+      const x = leerAviso(texto, { publica: aviso.clave, sujeto: c.clave ? ID : inv.id, base: c.clave ? 'clave:' + c.clave : 'inv:' + inv.secreto, minimo, prueba });
+      if (!x) continue;
+      fs.writeFileSync(archivoNumero, String(x.numero));
+      const previas = [].concat(config().direcciones || []);
+      if (previas[0] !== x.direccion) {
+        guardarConfig({ direcciones: [...new Set([x.direccion, ...previas])].slice(0, 2) });
+        indice = 0;
+        decir('La central cambió de dirección; la tomé del aviso.');
+      }
+      return;
+    } catch (e) { decir('Aviso de dirección descartado: ' + e.message); }
+  }
+}
+
+async function enlazar() {
+  while (!config().clave) {
+    const inv = leerInvitacion();
+    if (!inv) return;
+    if (Date.now() > inv.vence) { fs.rmSync(INVITACION, { force: true }); enlace = 'La invitación venció: pide un instalador nuevo.'; decir(enlace); return; }
+    await buscarDireccion();
+    const directas = [...new Set([...[].concat(config().direcciones || []), inv.direccion].map(direccionValida).filter(Boolean))];
+    for (const d of directas) {
+      try {
+        let aviso = inv.aviso;
+        const clave = await emparejar(d, { id: inv.id, secreto: inv.secreto }, INFO.nombre, ID, (a) => { aviso = a; });
+        guardarConfig({ clave, aviso, direcciones: [d] });
+        fs.rmSync(INVITACION, { force: true });
+        indice = 0;
+        enlace = '';
+        decir('Enlazado con el computador principal.');
+        return;
+      } catch (e) {
+        if (e.estado === 401 || e.estado === 409) { fs.rmSync(INVITACION, { force: true }); enlace = 'No se pudo enlazar: ' + e.message + '. Pide un instalador nuevo.'; decir(enlace); return; }
+        enlace = 'Esperando al computador principal…';
+      }
+    }
+    await dormir(Number(process.env.V3D_PRUEBA_CADA || 10000));
+  }
+  fs.rmSync(INVITACION, { force: true });
 }
 
 async function pedir(metodo, ruta, cuerpo = Buffer.alloc(0), plazo = 30000, senal) {
@@ -177,6 +240,12 @@ function cabecerasVista(cab, local) {
   return c;
 }
 
+function guionVista(puerto) {
+  const nombre = JSON.stringify(config().persona || '').replace(/</g, '\\u003c');
+  const claves = puerto === 5300 ? ['chat3d.nombre'] : ['taller.autor', 'taller_nombre'];
+  return `try{const n=${nombre};if(n)for(const k of ${JSON.stringify(claves)})localStorage.setItem(k,n);${puerto === 5300 ? "sessionStorage.setItem('chat3d.abierto','1');" : ''}}catch{}`;
+}
+
 function relevo(puerto) {
   const clientes = new Set();
   cortarRelevos.push(() => { for (const c of clientes) c.destroy(); clientes.clear(); });
@@ -224,11 +293,16 @@ async function atenderVista(p, req, res) {
     delete cab['content-length'];
     return fin(r.meta.estado, cabecerasVista(cab, local), r.datos);
   }
+  if (req.url === '/__arki.js' && req.method === 'GET') return fin(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }, Buffer.from(guionVista(puerto)));
   const t = { id: 'vista', puerto, senal: new AbortController().signal, vigentes: new Set(), bytes: 0, cache: 0 };
   const a = await traer(t, req.method, req.url, req.headers.range || '');
   const cab = cabecerasVista({ ...a.cab, 'cache-control': 'no-cache' }, local);
   delete cab['content-length'];
   p.megas += t.bytes / 1e6;
+  if (req.method === 'GET' && a.estado === 200 && /^text\/html/i.test(a.cab['content-type'] || '') && req.headers['sec-fetch-dest'] === 'iframe') {
+    const html = a.cuerpo.toString('utf8'), etiqueta = '<script src="/__arki.js"></script>';
+    a.cuerpo = Buffer.from(/<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => m + etiqueta) : etiqueta + html);
+  }
   res.writeHead(a.estado, req.method === 'HEAD' ? cab : { ...cab, 'content-length': a.cuerpo.length });
   res.end(req.method === 'HEAD' ? undefined : a.cuerpo);
 }
@@ -416,7 +490,12 @@ async function subir(trabajo, nombre, datos) {
 
 const activos = new Map();
 const DETENIDO = path.join(RAIZ, 'detenido');
-let ultimaCaptura = null, trabajoActual = '', pausado = fs.existsSync(DETENIDO);
+const PERMITIDO = path.join(RAIZ, 'permitido');
+const INVITACION = path.join(RAIZ, 'invitacion.json');
+const SYS = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+const POWERSHELL = path.join(SYS, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+let ultimaCaptura = null, trabajoActual = '', pausado = fs.existsSync(DETENIDO), enlace = '';
+const leerInvitacion = () => { try { return JSON.parse(fs.readFileSync(INVITACION, 'utf8')); } catch { return null; } };
 async function correr(d) {
   const control = new AbortController();
   const trabajo = { id: d.id, llave: randomBytes(24).toString('hex'), senal: control.signal, control, vigentes: new Set(), bytes: 0, cache: 0 };
@@ -530,11 +609,18 @@ scripts = new Scripts(RAIZ, AQUI, decir);
 
 async function accion(a) {
   if (pausado && (['nueva', 'pestana', 'cerrar-pestana', 'navegador'].includes(a.accion) || (a.accion === 'permitir' && a.valor))) throw new Error('el equipo está detenido: presiona Reanudar');
-  if (a.accion === 'permitir') { scripts.permitir(!!a.valor); decir('Permitir scripts: ' + (a.valor ? 'ENCENDIDO' : 'apagado')); }
+  if (a.accion === 'permitir') {
+    scripts.permitir(!!a.valor);
+    if (scripts.permitido) fs.writeFileSync(PERMITIDO, new Date().toISOString());
+    else fs.rmSync(PERMITIDO, { force: true });
+    decir('Permitir que Claude trabaje en este PC: ' + (scripts.permitido ? 'ENCENDIDO' : 'apagado'));
+  }
+  else if (a.accion === 'persona') { guardarConfig({ persona: String(a.valor || '').replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 30) }); }
   else if (a.accion === 'detener') {
     pausado = true;
     try { fs.writeFileSync(DETENIDO, new Date().toISOString()); } catch (e) { decir('No pude guardar el estado detenido: ' + e.message); }
     scripts.permitir(false);
+    fs.rmSync(PERMITIDO, { force: true });
     for (const c of ordenes.values()) c.abort();
     for (const c of activos.values()) c.control.abort();
     scripts.detenerTodo();
@@ -551,7 +637,11 @@ async function accion(a) {
   } else if (a.accion === 'emparejar') {
     const d = [].concat(config().direcciones || []).map(direccionValida).filter(Boolean)[0];
     if (!d) throw new Error('primero guarda la dirección');
-    guardarConfig({ clave: await emparejar(d, a.valor, INFO.nombre, ID) });
+    let aviso;
+    const clave = await emparejar(d, a.valor, INFO.nombre, ID, (x) => { aviso = x; });
+    guardarConfig({ clave, aviso });
+    fs.rmSync(INVITACION, { force: true });
+    enlace = '';
     indice = 0;
   } else if (a.accion === 'repositorio') guardarConfig({ repositorio: String(a.valor || '').trim().slice(0, 300) });
   else if (a.accion === 'actualizar') return { mensaje: await actualizarAhora() };
@@ -568,7 +658,7 @@ const estadoPanel = async () => ({
   megas: Math.round([...vistas.values()].reduce((n, p) => n + p.megas, 0) * 10) / 10,
   version: VERSION, equipo: INFO.nombre, gpu: INFO.gpu, software: INFO.software, conectado: !!enLinea, pausado, permitir: scripts.permitido, elevado: scripts.elevado,
   trabajo: trabajoActual || (scripts.enCurso() ? 'ejecutando un script' : ''), direccion: [].concat(config().direcciones || [])[0] || '', repositorio: config().repositorio || '',
-  emparejado: !!config().clave, actualizacion: avisoActualizacion, captura: ultimaCaptura ? ultimaCaptura.fecha : 0, historial: scripts.historial(30),
+  emparejado: !!config().clave, enlace, persona: config().persona || '', actualizacion: avisoActualizacion, captura: ultimaCaptura ? ultimaCaptura.fecha : 0, historial: scripts.historial(30),
 });
 
 process.title = NOMBRE;
@@ -585,10 +675,12 @@ try {
   salir(1);
 }
 await abrirVistas();
+if (!pausado && fs.existsSync(PERMITIDO)) { scripts.permitir(true); if (scripts.permitido) decir('Claude puede trabajar en este PC (lo marcaste aquí).'); }
 if (pausado) decir('Sigue DETENIDO desde la última vez: presiona Reanudar en la ventana.');
 panel = await abrirPanel({ html: path.join(AQUI, 'panel.html'), perfil: path.join(PERFILES, 'panel'), estado: estadoPanel, captura: () => ultimaCaptura?.datos, accion, marcos: PUERTOS_VISTA.map((p) => 'http://127.0.0.1:' + (p + DESPLAZA)) });
 if (VERSION !== 'desarrollo') { sana = true; fs.writeFileSync(path.join(AQUI, 'sana'), ''); }
 decir('Buscando la central…');
+enlazar().then(buscarDireccion).catch((e) => decir('No pude enlazar: ' + e.message));
 latir();
 escucharOrdenes();
 actualizar();
@@ -604,6 +696,7 @@ while (true) {
   } catch (e) {
     enLinea = enLinea ?? true;
     marcar(false, e.message);
+    if (config().clave) await buscarDireccion();
     await dormir(ms);
     ms = Math.min(ms * 2, 30000);
   }

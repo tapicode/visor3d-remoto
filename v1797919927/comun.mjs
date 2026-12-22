@@ -55,17 +55,19 @@ export function direccionValida(d) {
   try { const u = new URL(/^https?:\/\//i.test(t) ? t : 'https://' + t); const segura = u.protocol === 'https:' || (u.protocol === 'http:' && u.hostname === '127.0.0.1'); return segura && u.hostname && !u.username && !u.password && !u.search && !u.hash ? u.href.replace(/\/+$/, '') : null; } catch { return null; }
 }
 
-export async function emparejar(direccion, codigoEscrito, nombre, id) {
-  const codigo = normalizarCodigo(codigoEscrito);
-  if (codigo.length !== 16) throw new Error('el código tiene 16 caracteres; revisa que esté completo');
+export async function emparejar(direccion, codigoEscrito, nombre, id, recibirAviso) {
+  const invitacion = typeof codigoEscrito === 'object' ? codigoEscrito : null;
+  const codigo = invitacion ? 'inv:' + invitacion.secreto : normalizarCodigo(codigoEscrito);
+  if (!invitacion && codigo.length !== 16) throw new Error('el código tiene 16 caracteres; revisa que esté completo');
   const ecdh = createECDH('prime256v1');
   const pub = ecdh.generateKeys('hex'), n = randomBytes(16).toString('hex');
-  const cuerpo = JSON.stringify({ id, nombre, pub, n, mac: macCodigo(codigo, ['C', id, pub, n, nombre]) });
+  const cuerpo = JSON.stringify({ id, nombre, pub, n, mac: macCodigo(codigo, ['C', id, pub, n, nombre]), ...(invitacion && { inv: invitacion.id }) });
   let r;
   try { r = await fetch(direccion + '/v1/emparejar', { method: 'POST', body: cuerpo, redirect: 'error', signal: AbortSignal.timeout(30000) }); }
   catch { throw new Error('no pude conectar con ' + direccion); }
   const d = await r.json().catch(() => ({}));
-  if (r.status !== 200) throw new Error(d.error || 'la central respondió HTTP ' + r.status);
+  if (r.status !== 200) throw Object.assign(new Error(d.error || 'la central respondió HTTP ' + r.status), { estado: r.status });
   if (!iguales(d.mac, macCodigo(codigo, ['S', d.pub, pub, n]))) throw new Error('la respuesta no viene de tu central');
+  if (d.aviso && iguales(d.mac_aviso, macCodigo(codigo, ['A', JSON.stringify(d.aviso), n]))) recibirAviso?.(d.aviso);
   return macCodigo(codigo, ['K', ecdh.computeSecret(d.pub, 'hex', 'hex'), pub, d.pub]);
 }

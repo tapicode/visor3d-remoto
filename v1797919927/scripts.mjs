@@ -53,7 +53,7 @@ export class Scripts {
     fs.writeFileSync(archivo, tipo === 'cmd' ? '@echo off\r\nchcp 65001 >nul\r\n' + texto.replace(/\r?\n/g, '\r\n') + '\r\n' : (tipo === 'node' ? '' : '\uFEFF') + texto, 'utf8');
     this.decir(`SCRIPT (${tipo}): ${texto.split('\n')[0].slice(0, 100)}`);
     const t = Date.now();
-    const p = spawn('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', this.lanzar], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: this.dir, env: { ...process.env, V3D_TIPO: tipo, V3D_SCRIPT: archivo, V3D_NODE: process.execPath } });
+    const p = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', this.lanzar], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], cwd: this.dir, env: { ...process.env, V3D_TIPO: tipo, V3D_SCRIPT: archivo, V3D_NODE: process.execPath } });
     this.procesos.add(p);
     const salidas = { salida: [], errores: [] }, largos = { salida: 0, errores: 0 };
     let cortado = false, motivo = '';

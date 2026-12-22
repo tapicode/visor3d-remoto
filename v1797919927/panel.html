@@ -36,11 +36,14 @@ label.llave input{width:18px;height:18px}
 #punto{width:10px;height:10px;border-radius:50%;background:#a32d22;flex:none}
 #punto.bien{background:#2f7d46}
 #nueva{display:none;width:320px}
+#permiso{background:#a32d22;color:#fff;border-radius:8px;padding:3px 10px;font-weight:600;white-space:nowrap}
+#permiso[hidden]{display:none}
 </style>
 <header>
 <nav id="barra"></nav>
 <input id="nueva" placeholder="Dirección y Enter">
 <button id="mas" title="Página nueva">+</button>
+<span id="permiso" hidden>Claude puede trabajar en este PC</span>
 <span id="punto"></span><span id="conexion">Abriendo</span>
 <button id="ajustes">Ajustes</button>
 </header>
@@ -50,14 +53,19 @@ label.llave input{width:18px;height:18px}
 <div id="trabajo"></div>
 <div id="gpu"></div>
 <button id="detener" class="alto">Detener todo</button>
-<label class="llave"><input type="checkbox" id="permitir"> Permitir scripts</label>
-<div>Encendido, tu computador principal puede ejecutar comandos en este equipo con tu usuario. Se apaga al cerrar el programa.</div>
+<label class="llave"><input type="checkbox" id="permitir"> Permitir que Claude trabaje en este PC</label>
+<div>Encendido, desde tu computador principal se pueden ejecutar comandos en este equipo con tu usuario. Sigue encendido al reiniciar hasta que lo apagues o pulses Detener todo.</div>
 <div id="elevado"></div>
 </section>
 <section>
-<h2>Conexión</h2>
+<h2>Tu nombre en los chats</h2>
+<div class="fila"><input id="persona" placeholder="Nombre" maxlength="30"><button data-a="persona">Guardar</button></div>
+</section>
+<section>
+<details><summary>Conexión manual (respaldo)</summary>
 <div class="fila"><input id="direccion" placeholder="Dirección de la central"><button data-a="direccion">Guardar</button></div>
 <div class="fila"><input id="emparejar" placeholder="Código de emparejamiento" autocomplete="off"><button data-a="emparejar">Emparejar</button></div>
+</details>
 <div id="megas"></div>
 </section>
 <section>
@@ -92,17 +100,18 @@ function pintar(){
   if(firmaBarra!==barra){barra=firmaBarra;$("barra").replaceChildren(...items.map(([id,nombre])=>{const d=document.createElement("div");d.className="pestana"+(id===activa?" activa":"");d.append(boton(nombre,()=>{activa=id;pintar();if(id!=="tres"&&id!=="excel")accion("pestana",id)}));if(id!=="tres"&&id!=="excel")d.append(boton("×",()=>accion("cerrar-pestana",id),"x"));return d}))}
   const propia=activa==="tres"||activa==="excel";
   if(e.pausado)for(const k of Object.keys(marcos)){marcos[k].remove();delete marcos[k]}
-  if(propia&&!marcos[activa]&&e.vistas[activa]&&e.emparejado){const f=document.createElement("iframe");f.sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-pointer-lock";f.allow="microphone; clipboard-read; clipboard-write; fullscreen";f.src=e.vistas[activa];marcos[activa]=f;$("vista").append(f)}
+  if(propia&&!marcos[activa]&&e.vistas[activa]&&e.emparejado&&e.conectado){const f=document.createElement("iframe");f.sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-pointer-lock";f.allow="microphone; clipboard-read; clipboard-write; fullscreen";f.src=e.vistas[activa];marcos[activa]=f;$("vista").append(f)}
   for(const[k,f]of Object.entries(marcos))f.classList.toggle("activa",k===activa);
   const sin=!propia||!marcos[activa];
   $("vacio").style.display=sin?"grid":"none";
   $("frente").style.display=propia?"none":"";
-  $("rotulo").textContent=e.pausado?"Todo está detenido. Abre Ajustes y presiona Reanudar.":!propia?"Esta página está abierta en la ventana del navegador del programa.":!e.emparejado?"Falta emparejar este equipo: abre Ajustes.":"El puerto de esta vista está ocupado en este equipo.";
+  $("rotulo").textContent=e.pausado?"Todo está detenido. Abre Ajustes y presiona Reanudar.":!propia?"Esta página está abierta en la ventana del navegador del programa.":!e.emparejado?(e.enlace||"Enlazando con tu computador principal…"):!e.conectado?"Buscando tu computador principal…":"El puerto de esta vista está ocupado en este equipo.";
 }
 async function ver(){
   try{const r=await pedir("/api/estado");if(!r.ok)throw 0;e=await r.json()}catch{$("conexion").textContent="El programa está cerrado";$("punto").className="";return}
   pausado=e.pausado;
-  $("conexion").textContent=e.pausado?"Detenido":!e.emparejado?"Sin emparejar":e.conectado?"Conectado":"Buscando la central";
+  $("permiso").hidden=!e.permitir;
+  $("conexion").textContent=e.pausado?"Detenido":!e.emparejado?"Sin enlazar":e.conectado?"Conectado":"Buscando la central";
   $("punto").className=!e.pausado&&e.conectado?"bien":"";
   $("detener").textContent=e.pausado?"Reanudar":"Detener todo";
   $("trabajo").textContent=e.trabajo?"Trabajando: "+e.trabajo:"Sin trabajo en este momento.";
@@ -112,7 +121,7 @@ async function ver(){
   $("elevado").textContent=e.elevado?"El programa está abierto como administrador: los scripts quedan bloqueados.":"";
   $("megas").textContent="Descargado por las vistas desde que se abrió: "+e.megas+" MB.";
   $("version").textContent="Versión "+e.version+(e.actualizacion?". "+e.actualizacion:"");
-  escrito("direccion",e.direccion);escrito("repositorio",e.repositorio);
+  escrito("persona",e.persona);escrito("direccion",e.direccion);escrito("repositorio",e.repositorio);
   pintar();
   if(e.captura&&e.captura!==foto){foto=e.captura;const b=await(await pedir("/api/captura")).blob();URL.revokeObjectURL($("captura").src);$("captura").src=URL.createObjectURL(b);$("captura").style.display="block";$("sinCaptura").textContent=""}
   const nueva=JSON.stringify(e.historial);
@@ -126,6 +135,6 @@ $("ajustes").onclick=()=>$("panel").classList.toggle("abierto");
 $("mas").onclick=()=>{const c=$("nueva");c.style.display=c.style.display==="block"?"none":"block";c.focus()};
 $("nueva").onkeydown=x=>{if(x.key==="Enter"&&x.target.value){accion("nueva",x.target.value);x.target.value="";x.target.style.display="none"}if(x.key==="Escape")x.target.style.display="none"};
 for(const b of document.querySelectorAll("[data-a]"))b.onclick=()=>{const c=$(b.dataset.a);delete c.dataset.tocado;accion(b.dataset.a,c.value);if(b.dataset.a==="emparejar")c.value=""};
-for(const id of ["direccion","repositorio"])$(id).oninput=x=>x.target.dataset.tocado="1";
+for(const id of ["direccion","repositorio","persona"])$(id).oninput=x=>x.target.dataset.tocado="1";
 ver();setInterval(ver,1500);
 </script>
