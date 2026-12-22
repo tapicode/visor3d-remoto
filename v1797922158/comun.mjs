@@ -60,7 +60,9 @@ export async function emparejar(direccion, codigoEscrito, nombre, id, recibirAvi
   const codigo = invitacion ? 'inv:' + invitacion.secreto : normalizarCodigo(codigoEscrito);
   if (!invitacion && codigo.length !== 16) throw new Error('el código tiene 16 caracteres; revisa que esté completo');
   const ecdh = createECDH('prime256v1');
-  const pub = ecdh.generateKeys('hex'), n = randomBytes(16).toString('hex');
+  if (invitacion?.privada) ecdh.setPrivateKey(invitacion.privada, 'hex');
+  else ecdh.generateKeys();
+  const pub = ecdh.getPublicKey('hex'), n = randomBytes(16).toString('hex');
   const cuerpo = JSON.stringify({ id, nombre, pub, n, mac: macCodigo(codigo, ['C', id, pub, n, nombre]), ...(invitacion && { inv: invitacion.id }) });
   let r;
   try { r = await fetch(direccion + '/v1/emparejar', { method: 'POST', body: cuerpo, redirect: 'error', signal: AbortSignal.timeout(30000) }); }

@@ -11,7 +11,7 @@ import { Scripts } from './scripts.mjs';
 import { abrirPanel } from './panel.mjs';
 import { prepararActualizacion, aplicar } from './actualiza.mjs';
 import { leerAviso, esLocalDePrueba, URLS_AVISO } from './aviso.mjs';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createECDH } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { sha, firmar, iguales, rutaSegura, urlPermitida, nombreArchivo, direccionValida, emparejar, PUERTOS_VISTA, rutaBloqueada, envioPermitido, NOMBRE } from './comun.mjs';
 
@@ -72,13 +72,15 @@ let ultimoAviso = 0, ultimaApi = 0;
 async function buscarDireccion() {
   if (Date.now() - ultimoAviso < Number(process.env.V3D_PRUEBA_CADA || 15000)) return;
   ultimoAviso = Date.now();
-  const c = config(), inv = c.clave ? null : leerInvitacion();
-  const aviso = c.clave ? c.aviso : inv?.aviso;
-  if (!aviso?.clave) return;
+  const c = config(), inv = leerInvitacion();
+  const fuentes = [];
+  if (inv?.aviso?.clave) fuentes.push({ aviso: inv.aviso, sujeto: inv.id, base: 'inv:' + inv.secreto });
+  if (c.clave && c.aviso?.clave) fuentes.push({ aviso: c.aviso, sujeto: ID, base: 'clave:' + c.clave });
+  if (!fuentes.length) return;
   const archivoNumero = path.join(RAIZ, 'aviso-numero');
   let minimo = 0;
   try { minimo = Number(fs.readFileSync(archivoNumero, 'utf8')) || 0; } catch {}
-  for (const url of [].concat(aviso.urls || [])) {
+  for (const url of [...new Set(fuentes.flatMap((f) => [].concat(f.aviso.urls || [])))]) {
     const prueba = url === process.env.V3D_PRUEBA_AVISO && esLocalDePrueba(url);
     if (!prueba && !URLS_AVISO.includes(url)) continue;
     const api = url.startsWith('https://api.github.com/');
@@ -89,7 +91,11 @@ async function buscarDireccion() {
       if (r.status !== 200) continue;
       const texto = await r.text();
       if (texto.length > 100000) continue;
-      const x = leerAviso(texto, { publica: aviso.clave, sujeto: c.clave ? ID : inv.id, base: c.clave ? 'clave:' + c.clave : 'inv:' + inv.secreto, minimo, prueba });
+      let x = null, fallo = null;
+      for (const f of fuentes) {
+        try { x ||= leerAviso(texto, { publica: f.aviso.clave, sujeto: f.sujeto, base: f.base, minimo, prueba }); } catch (e) { fallo = e; }
+      }
+      if (!x && fallo) throw fallo;
       if (!x) continue;
       fs.writeFileSync(archivoNumero, String(x.numero));
       const previas = [].concat(config().direcciones || []);
@@ -103,31 +109,44 @@ async function buscarDireccion() {
   }
 }
 
+const CANJE = path.join(RAIZ, 'canje.json');
+function llaveCanje(inv) {
+  try { const c = JSON.parse(fs.readFileSync(CANJE, 'utf8')); if (c.inv === inv.id) return c.privada; } catch {}
+  const e = createECDH('prime256v1');
+  e.generateKeys();
+  const privada = e.getPrivateKey('hex');
+  fs.writeFileSync(CANJE, JSON.stringify({ inv: inv.id, privada }));
+  return privada;
+}
+function olvidarInvitacion() {
+  fs.rmSync(INVITACION, { force: true });
+  fs.rmSync(CANJE, { force: true });
+}
+
 async function enlazar() {
-  while (!config().clave) {
+  while (true) {
     const inv = leerInvitacion();
     if (!inv) return;
-    if (Date.now() > inv.vence) { fs.rmSync(INVITACION, { force: true }); enlace = 'La invitación venció: pide un instalador nuevo.'; decir(enlace); return; }
+    if (Date.now() > inv.vence) { olvidarInvitacion(); enlace = 'La invitación venció: pide un instalador nuevo.'; decir(enlace); return; }
     await buscarDireccion();
     const directas = [...new Set([...[].concat(config().direcciones || []), inv.direccion].map(direccionValida).filter(Boolean))];
     for (const d of directas) {
       try {
         let aviso = inv.aviso;
-        const clave = await emparejar(d, { id: inv.id, secreto: inv.secreto }, INFO.nombre, ID, (a) => { aviso = a; });
+        const clave = await emparejar(d, { id: inv.id, secreto: inv.secreto, privada: llaveCanje(inv) }, INFO.nombre, ID, (a) => { aviso = a; });
         guardarConfig({ clave, aviso, direcciones: [d] });
-        fs.rmSync(INVITACION, { force: true });
+        olvidarInvitacion();
         indice = 0;
         enlace = '';
         decir('Enlazado con el computador principal.');
         return;
       } catch (e) {
-        if (e.estado === 401 || e.estado === 409) { fs.rmSync(INVITACION, { force: true }); enlace = 'No se pudo enlazar: ' + e.message + '. Pide un instalador nuevo.'; decir(enlace); return; }
+        if (e.estado === 401 || e.estado === 409) { olvidarInvitacion(); enlace = 'No se pudo enlazar: ' + e.message + (config().clave ? '. Conservo la conexión anterior.' : '. Pide un instalador nuevo.'); decir(enlace); return; }
         enlace = 'Esperando al computador principal…';
       }
     }
     await dormir(Number(process.env.V3D_PRUEBA_CADA || 10000));
   }
-  fs.rmSync(INVITACION, { force: true });
 }
 
 async function pedir(metodo, ruta, cuerpo = Buffer.alloc(0), plazo = 30000, senal) {
@@ -640,7 +659,7 @@ async function accion(a) {
     let aviso;
     const clave = await emparejar(d, a.valor, INFO.nombre, ID, (x) => { aviso = x; });
     guardarConfig({ clave, aviso });
-    fs.rmSync(INVITACION, { force: true });
+    olvidarInvitacion();
     enlace = '';
     indice = 0;
   } else if (a.accion === 'repositorio') guardarConfig({ repositorio: String(a.valor || '').trim().slice(0, 300) });
