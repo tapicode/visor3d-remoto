@@ -4,7 +4,7 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const web = (u) => u === 'about:blank' || /^https?:\/\//i.test(u);
 
 export class Visible {
-  constructor(perfiles, panel) { this.perfiles = perfiles; this.panel = panel; this.base = null; this.nav = null; this.sesiones = new Map(); this.consola = []; this.red = []; this.generacion = 0; this.senal = null; }
+  constructor(perfiles, panel, permiso) { this.permiso = permiso; this.permisos = new Map(); this.perfiles = perfiles; this.panel = panel; this.base = null; this.nav = null; this.sesiones = new Map(); this.consola = []; this.red = []; this.generacion = 0; this.senal = null; }
 
   vigente(g) { if (g !== this.generacion || this.senal?.aborted) throw new Error('detenido desde la ventana del equipo'); }
 
@@ -13,10 +13,30 @@ export class Visible {
     const tope = (l, x) => { l.push(x); if (l.length > 300) l.shift(); };
     nav.eventos.set('Runtime.consoleAPICalled', (x) => { if (x.type !== 'error' && x.type !== 'assert') tope(consola, { tipo: x.type, texto: textoConsola(x) }); });
     nav.eventos.set('Network.requestWillBeSent', (x) => { const e = { metodo: x.request.method, url: x.request.url.slice(0, 500), tipo: x.type }; porId.set(x.requestId, e); tope(red, e); if (porId.size > 600) porId.delete(porId.keys().next().value); });
-    nav.eventos.set('Network.responseReceived', (x) => { const e = porId.get(x.requestId); if (e) e.estado = x.response.status; });
+    nav.http = new Map();
+    nav.eventos.set('Network.responseReceived', (x) => { if (x.type === 'Document') nav.http.set(x.loaderId, x.response.status); const e = porId.get(x.requestId); if (e) e.estado = x.response.status; });
     nav.eventos.set('Network.loadingFailed', (x) => { const e = porId.get(x.requestId); if (e) e.fallo = x.errorText; });
     for (const m of ['Page.enable', 'Runtime.enable', 'Log.enable', 'Network.enable']) await nav.cdp(m);
     await nav.cdp('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => {});
+  }
+
+  async quitar(nav) {
+    const p = this.permisos.get(nav.id);
+    if (!p) return;
+    this.permisos.delete(nav.id);
+    p.anular();
+    await nav.cdp('Fetch.disable').catch(() => {});
+  }
+
+  async conceder(nav, p) {
+    this.permisos.set(nav.id, p);
+    nav.eventos.set('Fetch.requestPaused', (x) => {
+      const cabeceras = Object.entries(x.request.headers).filter(([n]) => n.toLowerCase() !== 'x-v3d-pestana').map(([name, value]) => ({ name, value: String(value) }));
+      if (x.request.url.startsWith(p.origen + '/') && this.permisos.get(nav.id) === p) cabeceras.push({ name: 'x-v3d-pestana', value: p.clave });
+      nav.cdp('Fetch.continueRequest', { requestId: x.requestId, headers: cabeceras }).catch(() => {});
+    });
+    nav.eventos.set('Page.frameNavigated', (x) => { if (!x.frame.parentId && !x.frame.url.startsWith(p.origen + '/') && !x.frame.url.startsWith('chrome-error:') && this.permisos.get(nav.id) === p) this.quitar(nav); });
+    await nav.cdp('Fetch.enable', { patterns: [{ urlPattern: p.origen + '/*' }] });
   }
 
   errores() { const l = this.consola; return { push: (t) => { l.push({ tipo: 'error', texto: t }); if (l.length > 300) l.shift(); } }; }
@@ -66,6 +86,8 @@ export class Visible {
     const n = this.base;
     this.base = this.nav = null;
     this.sesiones.clear();
+    for (const p of this.permisos.values()) p.anular();
+    this.permisos.clear();
     await n?.cerrar();
   }
 
@@ -100,6 +122,8 @@ export class Visible {
     if (tipo === 'cerrar-pestana') {
       await this.base.navegador('Target.closeTarget', { targetId: String(d.pestana) });
       this.sesiones.delete(d.pestana);
+      this.permisos.get(d.pestana)?.anular();
+      this.permisos.delete(d.pestana);
       if (this.nav?.id === d.pestana) this.nav = null;
       return { cerrada: d.pestana };
     }
@@ -119,8 +143,14 @@ export class Visible {
       if (!web(u) || (p && u.startsWith(p))) throw new Error('solo se abren direcciones http o https');
       await nav.cdp('Page.bringToFront');
       this.vigente(g);
+      const permiso = this.permiso?.(u);
+      await this.quitar(nav);
+      if (permiso) { u = permiso.url; await this.conceder(nav, permiso); }
       const r = await nav.cdp('Page.navigate', { url: u }, 60000);
-      if (r.errorText) throw new Error('no pude abrir: ' + r.errorText);
+      for (let i = 0; i < 20 && r.loaderId && !nav.http.has(r.loaderId); i++) await dormir(50);
+      const codigo = nav.http.get(r.loaderId);
+      if (codigo >= 400) throw new Error('no pude abrir: HTTP ' + codigo + (r.errorText ? ' (' + r.errorText + ')' : ''));
+      if (r.errorText) throw new Error('no pude abrir (sin respuesta HTTP): ' + r.errorText);
       for (let i = 0; i < 300; i++) {
         await dormir(100);
         this.vigente(g);

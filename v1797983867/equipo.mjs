@@ -61,7 +61,7 @@ function limpiarRestos() {
 const idArchivo = path.join(RAIZ, 'id.txt');
 if (!fs.existsSync(idArchivo)) fs.writeFileSync(idArchivo, randomBytes(8).toString('hex'));
 const ID = fs.readFileSync(idArchivo, 'utf8').trim();
-const INFO = { nombre: os.hostname(), version: VERSION, gpu: '', software: false, cupos: 1 };
+const INFO = { nombre: os.hostname(), pc: process.env.V3D_PRUEBA_PC || os.hostname(), version: VERSION, gpu: '', software: false, cupos: 1 };
 let arranqueCentral = '', desfase = 0, indice = 0, enLinea = null, sana = false;
 
 function marcar(si, detalle) {
@@ -285,8 +285,7 @@ function guionVista(puerto) {
   const padre = JSON.stringify(panel?.origen || '');
   const escribiendo = `(()=>{let antes=false,vivas=[];const m=navigator.mediaDevices;if(m?.getUserMedia){const g=m.getUserMedia.bind(m);m.getUserMedia=async(c)=>{const s=await g(c);vivas.push(...s.getTracks());return s}}const ocupado=()=>{vivas=vivas.filter((t)=>t.readyState==='live');if(vivas.length)return true;for(const e of document.querySelectorAll('textarea'))if(e.value.trim()&&e.value!==e.defaultValue)return true;const a=document.activeElement;return !!a&&((a.tagName==='INPUT'&&/^(text|number|search)$/.test(a.type)&&a.value!==a.defaultValue)||(a.isContentEditable&&!!a.textContent.trim()))};setInterval(()=>{const o=ocupado();if(o||antes)window.parent.postMessage({tipo:'arki-ocupado',ocupado:o},${padre});antes=o},1000)})();`;
   const escena = puerto === 5300 ? `if(window!==parent&&location.pathname==='/'){const av=(l)=>parent.postMessage({tipo:'arki-escena',lista:l},${padre});av(false);const i=setInterval(()=>{if(window.__urbanismo){clearInterval(i);requestAnimationFrame(()=>requestAnimationFrame(()=>av(true)))}},300)}` : '';
-  const borrador = `(()=>{const K='arki.borrador';let p={};try{const g=JSON.parse(localStorage.getItem(K)||'{}');if(Date.now()-g.t<3600000)p=g.c||{}}catch{}const t0=Date.now();setInterval(()=>{const c={};document.querySelectorAll('textarea,input[type=text]').forEach((e,i)=>{const k=e.id||e.name||e.tagName+':'+e.placeholder+':'+i;if(p[k]!==undefined){if(!e.value){e.value=p[k];e.dispatchEvent(new Event('input',{bubbles:true}))}delete p[k]}if(e.value.trim()&&e.value!==e.defaultValue)c[k]=e.value});if(Date.now()-t0>600000)p={};const todo={...p,...c};try{Object.keys(todo).length?localStorage.setItem(K,JSON.stringify({t:Date.now(),c:todo})):localStorage.removeItem(K)}catch{}},700)})();`;
-  return borrador + escena + escribiendo + `try{const n=${nombre};if(n)for(const k of ${JSON.stringify(claves)})localStorage.setItem(k,n);${puerto === 5300 ? "sessionStorage.setItem('chat3d.abierto','1');" : ''}}catch{}`;
+  return escena + escribiendo + `try{const n=${nombre};if(n)for(const k of ${JSON.stringify(claves)})localStorage.setItem(k,n);${puerto === 5300 ? "sessionStorage.setItem('chat3d.abierto','1');" : ''}}catch{}`;
 }
 
 function relevo(puerto) {
@@ -407,10 +406,11 @@ async function servidorProxy(puerto) {
   const local = puerto + DESPLAZA;
   let p = proxies.get(local);
   if (p) return p;
-  p = { local, puerto, trabajos: new Set(), vista: false, megas: 0, relevo: PUERTOS_VISTA.includes(puerto) ? relevo(puerto) : null };
+  p = { local, puerto, permisos: new Set(), trabajos: new Set(), vista: false, megas: 0, relevo: PUERTOS_VISTA.includes(puerto) ? relevo(puerto) : null };
   p.servidor = http.createServer(async (req, res) => {
     const negar = () => { res.writeHead(403, { 'Content-Length': 0 }); res.end(); };
     if (req.headers.host !== '127.0.0.1:' + local || !rutaSegura(req.url)) return negar();
+    const marcaPestana = String(req.headers['x-v3d-pestana'] || '');
     try {
       const propio = 'http://127.0.0.1:' + local;
       const sitio = req.headers['sec-fetch-site'];
@@ -429,7 +429,7 @@ async function servidorProxy(puerto) {
           return res.end();
         }
         const g = galleta(req, 'v3d' + local);
-        if (g && iguales(g, TOKEN_VISTA) && ['GET', 'HEAD', 'POST'].includes(req.method)) return await atenderVista(p, req, res);
+        if (((g && iguales(g, TOKEN_VISTA)) || (marcaPestana && [...p.permisos].some((x) => iguales(marcaPestana, x)))) && ['GET', 'HEAD', 'POST'].includes(req.method)) return await atenderVista(p, req, res);
       }
       if (!['GET', 'HEAD'].includes(req.method) || rutaBloqueada(req.url)) return negar();
       const gj = galleta(req, 'v3dj' + local);
@@ -484,6 +484,21 @@ function entradaVista(puerto, ruta) {
   for (const [x, v] of entradas) if (v < Date.now()) entradas.delete(x);
   entradas.set(k, Date.now() + 30000);
   return `http://127.0.0.1:${puerto + DESPLAZA}/__entrar?k=${k}&a=${encodeURIComponent(ruta)}`;
+}
+
+function permisoPestana(url) {
+  const m = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)([/?#].*)?$/i.exec(url);
+  if (!m) return null;
+  let puerto = Number(m[1]);
+  if (PUERTOS_VISTA.includes(puerto - DESPLAZA)) puerto -= DESPLAZA;
+  const p = PUERTOS_VISTA.includes(puerto) && vistas.get(puerto);
+  if (!p) return null;
+  if (pausado) throw new Error('detenido desde la ventana del equipo');
+  const ruta = !m[2] ? '/' : m[2].startsWith('/') ? m[2] : '/' + m[2];
+  if (!rutaSegura(ruta.split('#')[0]) || rutaBloqueada(ruta)) throw new Error('no pude abrir: HTTP 403 (ruta no permitida)');
+  const origen = 'http://127.0.0.1:' + p.local, clave = randomBytes(24).toString('hex');
+  p.permisos.add(clave);
+  return { origen, url: origen + ruta, clave, anular: () => p.permisos.delete(clave) };
 }
 
 async function detectarGrafica() {
@@ -716,7 +731,7 @@ async function actualizar() {
   }
 }
 
-const visible = new Visible(path.join(RAIZ, 'perfiles'), () => panel?.origen);
+const visible = new Visible(path.join(RAIZ, 'perfiles'), () => panel?.origen, permisoPestana);
 scripts = new Scripts(RAIZ, AQUI, decir);
 
 async function accion(a) {
@@ -803,7 +818,7 @@ setInterval(() => {
   if (!nueva) return (listoDesde = nuevaDesde = 0);
   nuevaDesde ||= Date.now();
   const tarde = Date.now() - nuevaDesde >= APLAZA;
-  if (!tarde && (pausado || activos.size || ordenes.size || scripts.enCurso() || personaOcupada())) return (listoDesde = 0);
+  if (pausado || (!tarde && (activos.size || ordenes.size || scripts.enCurso() || personaOcupada()))) return (listoDesde = 0);
   if (!listoDesde) return (listoDesde = Date.now());
   if (aplicando || Date.now() - listoDesde < 2500) return;
   aplicando = true;

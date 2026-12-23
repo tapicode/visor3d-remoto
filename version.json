@@ -1,13 +1,13 @@
 {
  "producto": "Arkitektemos",
- "numero": 1797979928,
- "version": "v1797979928",
+ "numero": 1797983867,
+ "version": "v1797983867",
  "archivos": {
-  "equipo.mjs": "3ee519ef5dc5ad39736afdc087da31d384bb2685aca26e8fded9a07bf2030ebf",
+  "equipo.mjs": "a629c52569cec48e58e9fa732159befc21051045d6ccaa0cfd394e1b29f08db5",
   "comun.mjs": "e4ad08d0cf59c256e8fde43d4858765c807e6055067753fe8c243dfb6d45dbc7",
   "aviso.mjs": "6814e98409a8fe30ca29f03e52832789b0b2722c04f34af87fc7f45c3944de0e",
   "navegador.mjs": "dc330c6533e509485798ffef3aea4e9a4ca878cdc5c44147aa7794bf96d2cb67",
-  "visible.mjs": "77eac6a37aa06e6883149d748bde35e6c1f491a3d2ffda9fdb219c827ed92d5e",
+  "visible.mjs": "e9670f0e9c0c018bd72c856e1a88226e561a6504c56a361e07efdc97e7ed96c6",
   "scripts.mjs": "db3e52d211d46cf579acdeed4658291a7f08391372bf69f78c55226fbf308041",
   "lanzar.ps1": "f2b792afbc8aa44ed7c2f453b95c5a9f9479b32132b6d4eabd19f0a48ae9c037",
   "actualiza.mjs": "21dae190b14ea72a626ff23b9d6cd8cf4906bfea5245f29b93c47241d5346f44",
